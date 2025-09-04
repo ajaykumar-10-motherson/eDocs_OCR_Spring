@@ -247,7 +247,7 @@ public class SchedulerService {
 
 							String mainCommand = "ocrmypdf --tesseract-pagesegmode 1  --optimize 0 --output-type pdf -r --rotate-pages-threshold 50 --fast-web-view 0 --force-ocr -l eng "
 									+ fileName + " " + searchableFile;
-							LOGGER.info(mainCommand);
+							LOGGER.info("mainCommand : "+mainCommand);
 							Process process = Runtime.getRuntime().exec(mainCommand);
 							LOGGER.info("after process:" + process);
 							process.waitFor();

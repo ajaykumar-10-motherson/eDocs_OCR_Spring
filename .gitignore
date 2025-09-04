@@ -35,3 +35,6 @@ build/
 .vscode/
 /.vs
 /bin/
+
+.metadata/*
+.sonarlint/*

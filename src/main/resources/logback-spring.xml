@@ -1,23 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration scan="true">
 
-    <!-- Define a file appender with rolling policy -->
+    <!-- Hardcoded Tomcat logs directory -->
+    <!-- <property name="LOG_DIR" value="c:/ocr/logs"/>-->
+     <property name="LOG_DIR" value="${catalina.base}/logs"/> 
+
+    <!-- Define a rolling file appender -->
     <appender name="ROLLING_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <file>C:/Logs/edocs_ocr.log</file>
+        <file>${LOG_DIR}/edocs_ocr.log</file>
         <encoder>
             <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
         </encoder>
 
-        <!-- Rolling policy based on file size and date -->
+        <!-- Rolling policy: 10MB per file, max 10 files per day, date-based rotation -->
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
-            <fileNamePattern>logs/application-%d{yyyy-MM-dd}.%i.log.zip</fileNamePattern>
-            <maxFileSize>10MB</maxFileSize>
-            <maxHistory>30</maxHistory>
-            <totalSizeCap>1GB</totalSizeCap>
+            <fileNamePattern>${LOG_DIR}/application-%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>500MB</maxFileSize>
+            <maxHistory>10</maxHistory> <!-- Keeps only the last 10 files per day -->
+            <totalSizeCap>500MB</totalSizeCap> <!-- Prevents excessive disk usage -->
         </rollingPolicy>
     </appender>
 
-    <!-- Set the root logger level and assign the appender -->
+    <!-- Root logger level -->
     <root level="INFO">
         <appender-ref ref="ROLLING_FILE"/>
     </root>

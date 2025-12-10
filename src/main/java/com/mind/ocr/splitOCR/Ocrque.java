@@ -22,4 +22,6 @@ public class Ocrque {
 
 	/** The bu id. */
 	private long buId;
+	
+	private Integer exportStatus;
 }

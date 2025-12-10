@@ -2,8 +2,8 @@
 <configuration scan="true">
 
     <!-- Hardcoded Tomcat logs directory -->
-    <!-- <property name="LOG_DIR" value="c:/ocr/logs"/>-->
-     <property name="LOG_DIR" value="${catalina.base}/logs"/> 
+    <property name="LOG_DIR" value="c:/ocr/logs"/>
+     <!--<property name="LOG_DIR" value="${catalina.base}/logs"/> -->
 
     <!-- Define a rolling file appender -->
     <appender name="ROLLING_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
@@ -14,7 +14,7 @@
 
         <!-- Rolling policy: 10MB per file, max 10 files per day, date-based rotation -->
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
-            <fileNamePattern>${LOG_DIR}/application-%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <fileNamePattern>${LOG_DIR}/edocs_ocr-%d{yyyy-MM-dd}.%i.log</fileNamePattern>
             <maxFileSize>500MB</maxFileSize>
             <maxHistory>10</maxHistory> <!-- Keeps only the last 10 files per day -->
             <totalSizeCap>500MB</totalSizeCap> <!-- Prevents excessive disk usage -->

@@ -22,7 +22,13 @@ public class Query {
 	private static final Logger LOGGER = LoggerFactory.getLogger(Query.class);
 	
 	/** The Constant GET_LIST_FOR_OCR. */
-	final static String GET_LIST_FOR_OCR="SELECT ID,DOC_ID,DOC_REV_ID,OCR_REQ_TYPE,PAGE_PATH,BU_ID from dbo.PAGEOCRQ";
+	//final static String GET_LIST_FOR_OCR="SELECT ID,DOC_ID,DOC_REV_ID,OCR_REQ_TYPE,PAGE_PATH,BU_ID from dbo.PAGEOCRQ";
+	
+	final static String GET_LIST_FOR_OCR="SELECT DOCUMENT_ID,DOC_REV_ID,PHYSICAL_PATH,EXPORT_STATUS from dbo.OCR_QUEUE WHERE EXPORT_STATUS=0";
+	
+	final static String GET_LIST_FOR_OCR_SEARCHABLE="SELECT DOCUMENT_ID,DOC_REV_ID,PHYSICAL_PATH,EXPORT_STATUS from dbo.OCR_QUEUE WHERE EXPORT_STATUS=1";
+	
+	final static String GET_LIST_FOR_S3_INSERT="SELECT DOCUMENT_ID,DOC_REV_ID,PHYSICAL_PATH from dbo.OCR_QUEUE WHERE EXPORT_STATUS=2";
 	
 	
 	/** The Constant GET_LIST_FOR_SPLIT_LOG. */
@@ -36,12 +42,28 @@ public class Query {
 	/** The Constant UPDATE_OCR_Q_LOG. */
 	final static String UPDATE_OCR_Q_LOG="UPDATE dbo.PAGEOCRQ_LOG SET OCR_STATUS=1, UPD_AT=now()::timestamp,UPDD=now()::timestamp WHERE ID=:id AND DOC_ID=:docId ";
 	
+	final static String UPDATE_OCR_Q_EXPORT_STATUS="update dbo.OCR_Queue set export_status=:status where document_id=:docId";
 	
+	final static String DELETE_FROM_OCR_QUEUE="DELETE FROM dbo.OCR_QUEUE WHERE document_id=:docId  ";
+	
+	final static String SOURCE_TYPE_ID_QUERY="SELECT ECFS.source_type_id "
+			+ " FROM dbo.ecrm_ca_files_source ECFS "
+			+ " JOIN dbo.dms_docs_repository DDR "
+			+ " ON ECFS.business_unit_id = DDR.bu_id "
+			+ " WHERE DDR.document_id = :documentId ";
+	
+	private static final String INSERT_S3_QUEUE ="INSERT INTO dbo.s3_queue " +
+	        " (document_id, doc_rev_id, physical_path, export_status, ent_stamp, physical_location) " +
+	        " VALUES (:documentId, :docRevId, :physicalPath, 0, now(), :physicalLocation)";
+
 	/** The Constant DELETE_FROM_OCR_Q. */
 	final static String DELETE_FROM_OCR_Q="DELETE FROM dbo.PAGEOCRQ WHERE ID=:id  ";
 	
 	/** The Constant GET_FILE_TYPE. */
 	final static String GET_FILE_TYPE="SELECT FILE_TYPE FROM dbo.DMS_DOCS_REPOSITORY WHERE DOCUMENT_ID=:docId ";
+	
+	/** The Constant GET_FILE_PHYSICAL_PATH. */
+	final static String GET_FILE_PHYSICAL_PATH="SELECT PHYSICAL_PATH FROM DBO.DMS_DOCS_REVISION WHERE DOCUMENT_ID=:docId ";
 	
 	
 	/** The Constant GET_BASE_PATH. */
@@ -233,12 +255,10 @@ public class Query {
             @Override
             public Ocrque mapRow(ResultSet rs, int rowNum) throws SQLException {
                 Ocrque infoRec = new Ocrque();
-                infoRec.setId(rs.getLong("ID"));
-                infoRec.setDocId(rs.getLong("DOC_ID"));
+                infoRec.setDocId(rs.getLong("DOCUMENT_ID"));
                 infoRec.setDocRevId(rs.getLong("DOC_REV_ID"));
-                infoRec.setOcrTyp(rs.getLong("OCR_REQ_TYPE"));
-                infoRec.setPath(rs.getString("PAGE_PATH"));
-                infoRec.setBuId(rs.getLong("BU_ID"));
+                infoRec.setPath(rs.getString("PHYSICAL_PATH"));
+                infoRec.setExportStatus(rs.getInt("EXPORT_STATUS"));
                 return infoRec;
             }
         })
@@ -247,6 +267,130 @@ public class Query {
     LOGGER.info("End Query -> method:getList()");
     return ocrQueList;
     }
+	
+	
+	public List<Ocrque> getListForSearchable() { 
+		LOGGER.info("Start Query -> method:getList()");
+    
+    List<Ocrque> ocrQueList = namedParameterJdbcTemplate.query(
+        GET_LIST_FOR_OCR_SEARCHABLE,
+        new RowMapperResultSetExtractor<Ocrque>(new RowMapper<Ocrque>() { 
+        	// Explicitly specify <Ocrque>
+            @Override
+            public Ocrque mapRow(ResultSet rs, int rowNum) throws SQLException {
+                Ocrque infoRec = new Ocrque();
+                infoRec.setDocId(rs.getLong("DOCUMENT_ID"));
+                infoRec.setDocRevId(rs.getLong("DOC_REV_ID"));
+                infoRec.setPath(rs.getString("PHYSICAL_PATH"));
+                infoRec.setExportStatus(rs.getInt("EXPORT_STATUS"));
+                return infoRec;
+            }
+        })
+    );
+
+    LOGGER.info("End Query -> method:getList()");
+    return ocrQueList;
+    }
+	
+	
+	public List<Ocrque> getListS3Insert() { 
+		LOGGER.info("Start Query -> method:getListS3Insert()");
+    
+    List<Ocrque> ocrQueList = namedParameterJdbcTemplate.query(
+        GET_LIST_FOR_S3_INSERT,
+        new RowMapperResultSetExtractor<Ocrque>(new RowMapper<Ocrque>() { 
+        	// Explicitly specify <Ocrque>
+            @Override
+            public Ocrque mapRow(ResultSet rs, int rowNum) throws SQLException {
+                Ocrque infoRec = new Ocrque();
+                infoRec.setDocId(rs.getLong("DOCUMENT_ID"));
+                infoRec.setDocRevId(rs.getLong("DOC_REV_ID"));
+                infoRec.setPath(rs.getString("PHYSICAL_PATH"));
+                return infoRec;
+            }
+        })
+    );
+    LOGGER.info("End Query -> method:getListS3Insert()");
+    return ocrQueList;
+    }
+	
+	public void insertIntoS3Queue(Long documentId,Long docRevId,String physicalPath,String physicalLocation) {
+		
+		//location type = HTTP
+		boolean isS3Location = isSourceTypeHttp(documentId);
+		
+		if(isS3Location) {
+			 Map<String, Object> params = new HashMap<>();
+			    params.put("documentId", documentId);
+			    params.put("docRevId", docRevId);
+			    params.put("physicalPath", physicalPath);
+			    params.put("physicalLocation", physicalLocation);
+
+			    namedParameterJdbcTemplate.update(INSERT_S3_QUEUE, params);
+		}
+		//delete entry from OCR_QUEUE.
+		deleteFromOcrQueue(documentId);
+	}
+	
+	public boolean isSourceTypeHttp(Long documentId) {
+
+	    Map<String, Object> params = new HashMap<>();
+	    params.put("documentId", documentId);
+
+	    try {
+	        Integer sourceTypeId = namedParameterJdbcTemplate.queryForObject(
+	                SOURCE_TYPE_ID_QUERY,
+	                params,
+	                Integer.class
+	        );
+
+	        return sourceTypeId != null && sourceTypeId == 635;
+
+	    } catch (EmptyResultDataAccessException e) {
+	        return false; // no row found
+	    }
+	}
+	
+	public void deleteFromOcrQueue(Long documentId) {
+			LOGGER.info("Start Query -> method:deleteFromOcrQueue(), doc_id: {}", documentId);
+	    Map<String, Object> params = new HashMap<>();
+	    params.put("docId", documentId);
+
+	    try {
+	        int rowsAffected = namedParameterJdbcTemplate.update(DELETE_FROM_OCR_QUEUE, params);
+	        LOGGER.info("Query executed successfully -> method:deleteFromOcrQueue(), rows affected: {}", rowsAffected);
+	    } catch (DataAccessException e) {
+	        LOGGER.error("Database error in method:deleteFromOcrQueue()", e);
+	        throw e;
+	    } finally {
+	        LOGGER.info("End Query -> method:deleteFromOcrQueue()");
+	    }
+	    
+	}
+	/**
+	 * Method to update export status
+	 * Export_status = 1 : OCR completed successfully.
+	 * Export_status = 2 : File Replaced at server successfully.
+	 * @param docId
+	 * @param status
+	 */
+	public void updateOCRQueueExportStatus(Long docId,Integer status) {
+		Map<String, Object> params = new HashMap<>();
+	    params.put("docId", docId);
+	    params.put("status", status);
+
+	    try {
+	        int rowsAffected = namedParameterJdbcTemplate.update(UPDATE_OCR_Q_EXPORT_STATUS, params);
+	        LOGGER.info("Query executed successfully -> method:updInToOCRQLog(), rows affected: {}", rowsAffected);
+	    } catch (DataAccessException e) {
+	        LOGGER.error("Database error in method:updateOCRQueueExportStatus()", e);
+	        throw e;
+	    } finally {
+	        LOGGER.info("End Query -> method:updateOCRQueueExportStatus()");
+	    }
+		
+	}
+	
 	
 	/**
 	 * Gets the split log list.
@@ -297,6 +441,28 @@ public class Query {
     return encEnabledBuList;
     }
 
+	public String getPhysicalFilePath(long docId) {  
+		LOGGER.info("Start Query -> method:getFilePath(), docId: {}", docId);
+
+	    Map<String, Object> params = new HashMap<>();
+	    params.put("docId", docId);
+
+	    try {
+	        return namedParameterJdbcTemplate.queryForObject(
+	        	GET_FILE_PHYSICAL_PATH,
+	            params,
+	            String.class
+	        );
+	    } catch (EmptyResultDataAccessException ex) {
+	        LOGGER.warn("No result found for docId: {}", docId, ex);
+	        return "";
+	    } catch (DataAccessException ex) {
+	        LOGGER.error("Database error in method:getFileType()", ex);
+	        throw ex;
+	    } finally {
+	        LOGGER.info("End Query -> method:getFileType()");
+	    }
+    }
 
 
 	

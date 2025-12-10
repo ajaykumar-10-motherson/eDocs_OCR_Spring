@@ -7,7 +7,7 @@ import org.springframework.context.annotation.PropertySource;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @EnableScheduling
-//@PropertySource("file:C:\\bpo_ocr_home\\application.properties") //remove this as per eDocs
+@PropertySource("file:C:\\eDocs_home\\application.properties")
 @SpringBootApplication
 public class OcrApplication extends SpringBootServletInitializer {
 

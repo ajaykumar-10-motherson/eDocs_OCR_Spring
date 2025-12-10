@@ -1,4 +1,4 @@
-package com.mind.ocr.Service;
+package com.mind.ocr.service;
 
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -9,6 +9,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -57,7 +61,9 @@ public class SchedulerService {
     /** The Tika location. */
     @Value("${dms.solr.tika.fileLocation}")
     private String tikaLocation;
-	
+    
+    @Value("${dms.searchable.file.path}")
+	private String searchableFilePath;
 	
 	
 	private final OcrConfig ocrConfig;
@@ -127,41 +133,10 @@ public class SchedulerService {
     public boolean doOCR() {
 		LOGGER.info("Start SplitOCR -> method: doOCR()");
 		List<Ocrque> ocrQList = query.getList();
-		Map<String, String> map = null;
 		for (Ocrque ocrque : ocrQList) {
-			try {
-				// Get Server Path
-				map = query.getFileServerPath(ocrque.getBuId());
-			} catch (Exception e) {
-				LOGGER.error("Error in doOCR:" + e);
-			}
-			String serverPath = map.get("path");
-			// Initial Insert In OCR_Q_LOG
-			LOGGER.info("Initial Insert In OCRQLog for document:" + ocrque.getDocId());
-			doIstInOCRQLog(ocrque.getId(), ocrque.getDocId(), ocrque.getDocRevId(), ocrque.getOcrTyp(),
-					ocrque.getPath(), 0);
 
-			if (567 == ocrque.getOcrTyp()) {// If page Split
-				LOGGER.info("Page Split Start for document:" + ocrque.getDocId());
-				doOCRForPageSplit(ocrque.getDocId(), ocrque.getDocRevId(), serverPath + "//" + ocrque.getPath(),
-						instance, ocrque);
-			} else if (565 == ocrque.getOcrTyp()) {// If page Split child
-				LOGGER.info("Page Split child Start for document:" + ocrque.getDocId());
-				doOCRForChildPageSplit(ocrque.getDocId(), ocrque.getDocRevId(), serverPath, instance, ocrque);
-			} else if (566 == ocrque.getOcrTyp()) {// If page Split parent
-				LOGGER.info("Page Split Parent Start for document:" + ocrque.getDocId());
-				doOCRForChildPageSplit(ocrque.getDocId(), ocrque.getDocRevId(), serverPath, instance, ocrque);
-			} else if (568 == ocrque.getOcrTyp()) {// If page Split restore
-				LOGGER.info("Page Split Restore Start for document:" + ocrque.getDocId());
-				doOCRForChildPageSplit(ocrque.getDocId(), ocrque.getDocRevId(), serverPath, instance, ocrque);
-			}
-			// Delete row from OCR_Q table
-			LOGGER.info("Update OCRQLog fordocument:" + ocrque.getDocId());
-			doUpadteOCRQLog(ocrque.getId(), ocrque.getDocId(), 1);
-			// delete row from OCR_Q
-			LOGGER.info("Delete  OCRQ for document:" + ocrque.getDocId());
-			doDeleteOCRQ(ocrque.getId());
-
+			doOCRForCompletFile(ocrque.getDocId(), ocrque.getDocRevId(), ocrque.getPath(), instance, ocrque);
+			query.updateOCRQueueExportStatus(ocrque.getDocId(),1);
 		}
 		LOGGER.info("End SplitOCR -> method: doOCR()");
 		return true;
@@ -210,10 +185,10 @@ public class SchedulerService {
 			tikkaLocation.mkdirs();
 		}
 		// main file for solr tikka
-		File org_file = new File(tempFlder + System.getProperty("file.separator") + docId + ".txt");
+		File orgFile = new File(tempFlder + System.getProperty("file.separator") + docId + ".txt");
 		OutputStream outputMain = null;
 		try {
-			outputMain = new FileOutputStream(org_file, false);
+			outputMain = new FileOutputStream(orgFile, false);
 		} catch (FileNotFoundException e1) {
 			LOGGER.error("Error SplitOCR -> method:doOCRForPageSplit() ", e1);
 		}
@@ -267,10 +242,9 @@ public class SchedulerService {
 							e.printStackTrace();
 							LOGGER.error("Split File -->IOException:" + e.getMessage());
 						}
-						// stdin = new PrintWriter(p.getOutputStream());
-
+						
 						ocrData = ocrPDF(searchableFile);
-						FileUtils.forceDelete(new File(searchableFile));
+						
 					}
 
 				} catch (Exception e1) {
@@ -279,7 +253,23 @@ public class SchedulerService {
 				}
 
 				desFile.delete();
-				//
+				
+				//Rename and Replace Page wise data.
+				File file =new File(searchableFile);
+				 if (file.exists()) {
+						// Create Folder
+					LOGGER.info("Renaming the file :"+file);
+					File renameFile = new File(fileName);
+					boolean renameSuccessfull=file.renameTo(renameFile);
+					LOGGER.info("File Renamed Result :"+renameSuccessfull); 
+					
+					//Replacing at file server.
+					copyFilesToTempFolder(file,srcFile);
+					
+				}
+				
+				 moveOriginalFileAsSearchable(docId,docRevId,path,ocrque);
+				
 				File ocrTxtFile = new File(
 						strOCRFolder + System.getProperty("file.separator") + splitLog.getPageId() + ".txt");
 
@@ -325,10 +315,10 @@ public class SchedulerService {
 		// move file to tikka location
 
 		LOGGER.info("OCR File Path::" + tikkaLocation + System.getProperty("file.separator") + docId + ".txt");
-		org_file.renameTo(new File(tikkaLocation + System.getProperty("file.separator") + docId + ".txt"));
+		orgFile.renameTo(new File(tikkaLocation + System.getProperty("file.separator") + docId + ".txt"));
 		// delete temp folder
 		try {
-			FileUtils.deleteDirectory(new File(tempFlder));
+			FileUtils.forceDelete(new File(tempFlder));
 		} catch (IOException e) {
 			LOGGER.error("Error  SplitOCR -> method:doOCRForPageSplit() " + e);
 		} // End for look
@@ -379,8 +369,9 @@ public class SchedulerService {
     	Boolean encyptionAlw = businessUnitList.contains(Integer.valueOf(subPath.substring(4, 7)).toString());
 		return encyptionAlw;
 	}
-
-	void doOCRForChildPageSplit(long docId, long docRevId, String path, net.sourceforge.tess4j.Tesseract1 instance,
+    
+    
+    void doOCRForChildPageSplit(long docId, long docRevId, String path, net.sourceforge.tess4j.Tesseract1 instance,
 			Ocrque ocrque) {
 		// Create folder for ocr in file server
 		path = path.replace('\\', '/');
@@ -403,12 +394,12 @@ public class SchedulerService {
 			tikkaLocation.mkdirs();
 		}
 		// main file for solr tikka
-		File org_file = new File(tempFlder + System.getProperty("file.separator") + docId + ".txt");
+		File orgFile = new File(tempFlder + System.getProperty("file.separator") + docId + ".txt");
 		LOGGER.info("main file for solr tikka ->" + tempFlder + System.getProperty("file.separator") + docId + ".txt");
 
 		OutputStream outputMain = null;
 		try {
-			outputMain = new FileOutputStream(org_file, false);
+			outputMain = new FileOutputStream(orgFile, false);
 		} catch (FileNotFoundException e1) {
 			LOGGER.error("Error in doOCR:" + e1);
 		}
@@ -442,12 +433,140 @@ public class SchedulerService {
 		}
 		IOUtils.closeQuietly(outputMain);
 		// move file to tikka location
-		org_file.renameTo(new File(tikkaLocation + System.getProperty("file.separator") + docId + ".txt"));
+		orgFile.renameTo(new File(tikkaLocation + System.getProperty("file.separator") + docId + ".txt"));
 		// delete temp folder
 		try {
 			FileUtils.deleteDirectory(new File(tempFlder));
 		} catch (IOException e) {
 			LOGGER.error("Error in doOCR:" + e);
+		} // End for look
+
+	}
+    
+    // New method for whole document 
+	void doOCRForCompletFile(long docId, long docRevId, String path, net.sourceforge.tess4j.Tesseract1 instance,
+			Ocrque ocrque) {
+
+		// Create folder for ocr in file server
+		path = path.replace("\\", System.getProperty("file.separator"));
+		path = path.replace("//", System.getProperty("file.separator"));
+
+		// Create temp folder
+		String tempFlder = createTempLoc(tempFdrPath);
+		// create ocr folder in side temp folder to keep ocr files
+		String strOCRFolder = tempFlder + System.getProperty("file.separator") + "ocr";
+
+		File createFolderOcr = new File(strOCRFolder);
+		if (!createFolderOcr.exists()) {
+			createFolderOcr.mkdir();
+		}
+
+		String fileTyp = query.getFileType(docId);
+
+		File tikkaLocation = new File(tikaLocation);
+		if (!tikkaLocation.exists()) {
+			tikkaLocation.mkdirs();
+		}
+		// main text file for solr tikka
+		File orgFile = new File(tempFlder + System.getProperty("file.separator") + docId + ".txt");
+		OutputStream outputMain = null;
+		try {
+			outputMain = new FileOutputStream(orgFile, false);
+		} catch (FileNotFoundException e1) {
+			LOGGER.error("Error SplitOCR -> method:doOCRForPageSplit() ", e1);
+		}
+	
+			PrintWriter printWriter = null;
+			File srcFile = new File(path);
+			File desFile = new File(tempFlder + System.getProperty("file.separator") + docId + "." + fileTyp);
+
+			copyFilesToTempFolder(srcFile, desFile);
+			
+			String fileName = desFile.getAbsolutePath();
+
+			String outFldr = fileName.substring(0, fileName.lastIndexOf(System.getProperty("file.separator")));
+			String ocrData = null;
+
+			String searchableFile = fileName.substring(0, fileName.lastIndexOf(".")) + "_ocr.pdf";
+			ocrData = ocrPDF(fileName);
+
+			try {
+				try {
+//					if (ocrData.length() < 4) {
+						try {
+
+							String mainCommand = "ocrmypdf --tesseract-pagesegmode 1  --optimize 0 --output-type pdf -r --rotate-pages-threshold 50 --fast-web-view 0 --force-ocr -l eng "
+									+ fileName + " " + searchableFile;
+							LOGGER.info("mainCommand : "+mainCommand);
+							Process process = Runtime.getRuntime().exec(mainCommand);
+							LOGGER.info("after process:" + process);
+							process.waitFor();
+							int exitValue = process.exitValue();
+							 if (exitValue == 0) {
+								 LOGGER.info("Command executed successfully.");
+					            } else {
+					            	LOGGER.info("Error executing command. Exit code: " + exitValue);
+					            }
+							 File file =new File(searchableFile);
+							 if (file.exists()) {
+								 LOGGER.info("File Present in the given folder---"+file);
+							}
+
+						} catch (Exception e) {
+							e.printStackTrace();
+							LOGGER.error("Split File -->IOException:" + e.getMessage());
+						}
+						
+						ocrData = ocrPDF(searchableFile);
+						
+	//				}
+
+				} catch (Exception e1) {
+					e1.printStackTrace();
+				}
+
+				desFile.delete();
+
+				//Rename and Replace Page wise data.
+
+				    Path searchableSource = Paths.get(searchableFile);
+				    Path targetFile =Paths.get(searchableFilePath+System.getProperty("file.separator")+docId);
+				    
+				    copyFilesToTempFolder(searchableSource.toFile(), targetFile.toFile());
+
+				File ocrTxtFile = new File(
+						strOCRFolder + System.getProperty("file.separator") + docId + ".txt");
+
+				printWriter = new PrintWriter(new FileOutputStream(ocrTxtFile, false));
+
+				printWriter.write( StringEscapeUtils.escapeXml10(ocrData));
+
+				printWriter.close();
+
+				BufferedInputStream input = new BufferedInputStream(new FileInputStream(ocrTxtFile));
+				try {
+					IOUtils.copy(input, outputMain);
+				} catch (IOException e) {
+					LOGGER.error("Error SplitOCR -> method:doOCRForPageSplit() " + e);
+				}
+				IOUtils.closeQuietly(input);
+				ocrTxtFile.delete();
+
+			} catch (FileNotFoundException e) {
+				LOGGER.error("Error SplitOCR -> method:doOCRForPageSplit() ", e);
+				e.printStackTrace();
+			}
+
+		IOUtils.closeQuietly(outputMain);
+		// move file to tikka location
+
+		LOGGER.info("OCR File Path::" + tikkaLocation + System.getProperty("file.separator") + docId + ".txt");
+		orgFile.renameTo(new File(tikkaLocation + System.getProperty("file.separator") + docId + ".txt"));
+		// delete temp folder
+		try {
+			FileUtils.deleteDirectory(new File(tempFlder));
+		} catch (IOException e) {
+			LOGGER.error("Error  SplitOCR -> method:doOCRForPageSplit() " + e);
 		} // End for look
 
 	}
@@ -459,6 +578,78 @@ public class SchedulerService {
 	
 	void doDeleteOCRQ(long id) {
 		query.deleteOCRQ(id);
+	}
+	
+	
+	 private void moveOriginalFileAsSearchable(long docId, long docRevId, String path, Ocrque ocrque) {
+
+	    	String physicalPath = query.getPhysicalFilePath(docId);
+	    	String tempFlder = createSearchableFolder(tempFdrPath);
+	    	
+	    	File srcFile = new File("\\webdata\\eDocs_File_server\\edocs" + System.getProperty("file.separator")+physicalPath);
+			File desFile = new File(tempFlder+System.getProperty("file.separator")+docId);
+			
+			copyFilesToTempFolder(srcFile, desFile);
+			String fileName = desFile.getAbsolutePath();
+			String searchableFile = fileName+"_Searchable";
+			createSearcheableFile(desFile,searchableFile);
+			
+			
+			desFile.delete();
+			
+			//Rename and Replace Page wise data.
+			File file =new File(searchableFile);
+			 if (file.exists()) {
+					// Create Folder
+				LOGGER.info("Renaming the file :"+file);
+				File renameFile = new File(fileName);
+				boolean renameSuccessfull=file.renameTo(renameFile);
+				LOGGER.info("File Renamed Result :"+renameSuccessfull);
+				file=renameFile;
+				//Replacing at file server.
+				copyFilesToTempFolder(file,srcFile);
+				
+			}
+			
+		}
+
+	private String createSearchableFolder(String tempLocation) {
+		File createTempLocation = new File(searchableFilePath);
+		if(!createTempLocation.exists()) {
+		createTempLocation.mkdir();
+		}
+		return createTempLocation.getAbsolutePath();
+	}
+	
+	private void createSearcheableFile(File fileName,String searchableFile) {
+		
+		String mainCommand = "ocrmypdf --tesseract-pagesegmode 1  --optimize 0 --output-type pdf -r --rotate-pages-threshold 50 --fast-web-view 0 --force-ocr -l eng "
+				+ fileName + " " + searchableFile;
+		LOGGER.info("createSearcheableFile mainCommand : "+mainCommand);
+		Process process;
+		try {
+			process = Runtime.getRuntime().exec(mainCommand);
+			LOGGER.info("after process:" + process);
+			try {
+				process.waitFor();
+			} catch (InterruptedException e) {
+				e.printStackTrace();
+			}
+			int exitValue = process.exitValue();
+			 if (exitValue == 0) {
+				 LOGGER.info("Command executed successfully.");
+	            } else {
+	            	LOGGER.info("Error executing command. Exit code: " + exitValue);
+	            }
+			 File file =new File(searchableFile);
+			 if (file.exists()) {
+					// Create Folder
+				 LOGGER.info("File Present in the given folder---"+file);
+			}
+		} catch (IOException e) {
+			e.printStackTrace();
+		}
+		
 	}
 
 }

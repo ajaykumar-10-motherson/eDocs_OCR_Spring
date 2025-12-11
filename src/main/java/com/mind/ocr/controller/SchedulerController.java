@@ -1,44 +1,91 @@
 package com.mind.ocr.controller;
-
-import javax.annotation.Resource;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.stereotype.Component;
 
-import com.mind.ocr.Service.SchedulerService;
+import javax.annotation.Resource;
 
+import com.mind.ocr.service.FileMoveService;
+import com.mind.ocr.service.OcrService;
+import com.mind.ocr.service.SchedulerService;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 
-@RestController
+@Component
 public class SchedulerController {
 
     @Resource
-    SchedulerService schedulerService;    
+    private SchedulerService schedulerService;
+
+    @Resource
+    private FileMoveService fileMoveService;
+    
+    @Resource
+    private OcrService ocrService;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SchedulerController.class);
-    
-	/** The enable. */
-	private static String enable = "1";
-	
-	/** The running status. */
-	private static int runningStatus = 0;
-	
 
-    @Scheduled(cron = "${scheduler.cron.every20sec1}")
-    public void printCurrentTime() {
-    	LOGGER.info("Start OCRSchuler");
-    	if (enable.equalsIgnoreCase("1") && runningStatus == 0) {
-				 
-			runningStatus = 1;
-			boolean isSucces=schedulerService.doOCR();
-			if (isSucces) {
-				runningStatus = 0;
-			}
-			
-		}
-    	
-    	LOGGER.info("End OCRSchuler");
+    /** Enables/disables scheduler (configurable through properties later). */
+    private static final boolean ENABLE = true;
+
+    /** Protects from parallel execution. */
+    private final AtomicBoolean isRunning = new AtomicBoolean(false);
+
+    @Scheduled(cron = "${scheduler.cron.ocr}")
+    public void doOcr() {
+        if (!ENABLE) return;
+
+        if (!isRunning.compareAndSet(false, true)) {
+            LOGGER.warn("doOcr() skipped — previous execution still running");
+            return;
+        }
+
+        LOGGER.info("Start OCR Scheduler");
+
+        try {
+        	ocrService.doOCR();
+        } catch (Exception ex) {
+            LOGGER.error("Error occurred in doOcr()", ex);
+        } finally {
+            isRunning.set(false);
+            LOGGER.info("End OCR Scheduler");
+        }
+    }
+
+    @Scheduled(cron = "${scheduler.cron.fileReplace}")
+    public void searchableFilesReplace() {
+        if (!ENABLE) return;
+
+        if (!isRunning.compareAndSet(false, true)) {
+            LOGGER.warn("searchableFilesReplace skipped — previous task still running");
+            return;
+        }
+
+        try {
+            fileMoveService.fileReplaceProcess();
+        } catch (Exception ex) {
+            LOGGER.error("Error in searchableFilesReplace()", ex);
+        } finally {
+            isRunning.set(false);
+        }
+    }
+
+    @Scheduled(cron = "${scheduler.cron.insertS3Queue}")
+    public void insertInS3Queue() {
+        if (!ENABLE) return;
+
+        if (!isRunning.compareAndSet(false, true)) {
+            LOGGER.warn("insertInS3Queue skipped — previous task still running");
+            return;
+        }
+
+        try {
+            fileMoveService.insertInS3Queue();
+        } catch (Exception ex) {
+            LOGGER.error("Error in insertInS3Queue()", ex);
+        } finally {
+            isRunning.set(false);
+        }
     }
 }
